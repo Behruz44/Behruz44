@@ -10,7 +10,7 @@ Data (all free, no API keys):
 All text is converted to outlines, so the image looks identical on every device.
 Run with --demo to render with synthetic data (no network).
 """
-import csv, io, math, random, re, sys, datetime as dt
+import csv, io, math, random, re, sys, time, datetime as dt
 from pathlib import Path
 
 import uharfbuzz as hb
@@ -42,6 +42,8 @@ def _instance(wght, wdth):
     return _inst[k]
 
 def text(s, x, y, size, wght=400, wdth=100, fill=IVORY, anchor="start", track=0, cls=""):
+    if not s:  # harfbuzz returns no glyph positions for an empty buffer
+        return "", 0.0
     font = hb.Font(_face)
     font.set_variations({"wght": wght, "wdth": wdth})
     buf = hb.Buffer(); buf.add_str(s); buf.guess_segment_properties()
@@ -66,7 +68,21 @@ def fetch_live():
     import requests
     s = requests.Session()
     s.headers["User-Agent"] = "Behruz44-profile-terminal"
-    get = lambda url, **kw: s.get(url, timeout=25, **kw)
+
+    def get(url, timeout=25, tries=3, **kw):
+        """GET with retries on timeouts, 429 and 5xx: shared CI runners get throttled."""
+        for attempt in range(1, tries + 1):
+            try:
+                r = s.get(url, timeout=timeout, **kw)
+                if r.status_code != 429 and r.status_code < 500:
+                    return r
+            except requests.RequestException:
+                if attempt == tries:
+                    raise
+            if attempt < tries:
+                time.sleep(10 * attempt)
+        return r
+
     d = {}
 
     def cg_chart(coin):
@@ -102,7 +118,7 @@ def fetch_live():
 
     try:
         def fred(series):
-            r = get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": series})
+            r = get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": series}, timeout=60)
             rows = list(csv.reader(io.StringIO(r.text)))[1:]
             return [(dt.date.fromisoformat(a), float(b)) for a, b in rows if b not in ("", ".")]
         walcl, tga, rrp = fred("WALCL"), fred("WTREGEN"), fred("RRPONTSYD")
@@ -305,5 +321,8 @@ if __name__ == "__main__":
     except Exception as e:
         print(f"price data unavailable ({e}); keeping previous image")
         sys.exit(0)
+    missing = [k for k in ("btc_chg", "eth_chg", "dominance", "fng", "netliq") if data.get(k) in (None, [])]
+    if missing:
+        print(f"::warning::partial market data, missing: {', '.join(missing)}")
     OUT.write_text(build(data), encoding="utf-8")
     print(f"wrote {OUT}")
