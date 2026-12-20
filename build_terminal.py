@@ -1,16 +1,16 @@
 """
 Builds terminal.svg — an animated market terminal for the GitHub profile.
 
-Data (all free, no API keys):
+Data (all free; FRED_API_KEY is optional):
   - BTC / ETH daily prices and 24h change ...... CoinGecko
   - BTC dominance ............................... CoinGecko /global
   - Fear & Greed index .......................... alternative.me
-  - Fed net liquidity = WALCL - TGA - RRP ........ FRED (public CSV)
+  - Fed net liquidity = WALCL - TGA - RRP ........ FRED (API, CSV fallback)
 
 All text is converted to outlines, so the image looks identical on every device.
 Run with --demo to render with synthetic data (no network).
 """
-import csv, io, math, random, re, sys, time, datetime as dt
+import csv, io, math, os, random, re, sys, time, datetime as dt
 from pathlib import Path
 
 import uharfbuzz as hb
@@ -117,7 +117,16 @@ def fetch_live():
         pass
 
     try:
+        key = os.environ.get("FRED_API_KEY")
+
         def fred(series):
+            if key:  # official API: reachable from CI runners, unlike the public CSV
+                start = (dt.date.today() - dt.timedelta(days=400)).isoformat()
+                r = get("https://api.stlouisfed.org/fred/series/observations", timeout=60,
+                        params={"series_id": series, "api_key": key, "file_type": "json", "observation_start": start})
+                r.raise_for_status()
+                return [(dt.date.fromisoformat(o["date"]), float(o["value"]))
+                        for o in r.json()["observations"] if o["value"] not in ("", ".")]
             r = get("https://fred.stlouisfed.org/graph/fredgraph.csv", params={"id": series}, timeout=60)
             rows = list(csv.reader(io.StringIO(r.text)))[1:]
             return [(dt.date.fromisoformat(a), float(b)) for a, b in rows if b not in ("", ".")]
