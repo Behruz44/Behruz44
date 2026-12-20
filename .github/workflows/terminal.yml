@@ -1,0 +1,56 @@
+name: Market terminal
+
+on:
+  schedule:
+    - cron: "23 */6 * * *"   # every 6 hours
+  workflow_dispatch:          # manual run from the Actions tab
+
+permissions:
+  contents: write
+
+concurrency:
+  group: market-terminal
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - name: Install dependencies
+        run: pip install requests fonttools uharfbuzz
+
+      - name: Build terminal.svg from live data
+        run: |
+          for attempt in 1 2 3; do
+            out="$(python build_terminal.py)"
+            echo "$out"
+            if echo "$out" | grep -q "^wrote "; then
+              exit 0
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Attempt $attempt: market data unavailable, retrying in 60s"
+              sleep 60
+            fi
+          done
+          echo "::error::Market data unavailable after 3 attempts, terminal.svg was not updated"
+          exit 1
+
+      - name: Commit if changed
+        run: |
+          git config user.name  "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add terminal.svg
+          if git diff --cached --quiet; then
+            echo "No changes"
+            exit 0
+          fi
+          git commit -m "Update market terminal"
+          git pull --rebase
+          git push
