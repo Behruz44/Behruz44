@@ -27,6 +27,8 @@ jobs:
         run: pip install requests fonttools uharfbuzz
 
       - name: Build terminal.svg from live data
+        env:
+          FRED_API_KEY: ${{ secrets.FRED_API_KEY }}
         run: |
           for attempt in 1 2 3; do
             out="$(python build_terminal.py)"
